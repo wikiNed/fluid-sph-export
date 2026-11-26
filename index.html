@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cesium 流体模拟 · 高程驱动 + 降雨模拟</title>
+    <script src="./Cesium/Cesium.js"></script>
+    <link rel="stylesheet" href="./Cesium/Widgets/widgets.css" />
+    <script src="./libs/dat.gui.min.js"></script>
+    <script src="./assets/app.min.js" type="module"></script>
+  
+    <style>
+      body {
+        padding: 0;
+        margin: 0;
+        overflow: hidden;
+      }
+      #cesiumContainer {
+        width: 100vw;
+        height: 100vh;
+      }
+
+      /* ===== 顶部工具栏 ===== */
+      #appToolbar {
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 9999;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        background: rgba(15, 23, 42, 0.82);
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        border-radius: 10px;
+        padding: 8px 12px;
+        backdrop-filter: blur(6px);
+        font-family: system-ui, sans-serif;
+        user-select: none;
+      }
+      #appToolbar button {
+        appearance: none;
+        border: 1px solid rgba(148, 163, 184, 0.45);
+        background: rgba(30, 41, 59, 0.9);
+        color: #e2e8f0;
+        font-size: 13px;
+        line-height: 1;
+        padding: 8px 14px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        white-space: nowrap;
+      }
+      #appToolbar button:hover:not(:disabled) {
+        background: rgba(51, 65, 85, 0.95);
+        border-color: #38bdf8;
+      }
+      #appToolbar button.active {
+        background: #0284c7;
+        border-color: #38bdf8;
+        color: #fff;
+      }
+      #appToolbar button.danger-active {
+        background: #b45309;
+        border-color: #fb923c;
+        color: #fff;
+      }
+      #appToolbar button:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+      /* ===== 状态栏 ===== */
+      #statusBar {
+        position: fixed;
+        left: 50%;
+        bottom: 18px;
+        transform: translateX(-50%);
+        z-index: 9999;
+        max-width: min(86vw, 900px);
+        background: rgba(15, 23, 42, 0.85);
+        color: #cbd5e1;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        border-radius: 8px;
+        padding: 8px 14px;
+        font-size: 12.5px;
+        font-family: system-ui, sans-serif;
+        white-space: pre-wrap;
+        backdrop-filter: blur(6px);
+        pointer-events: none;
+      }
+      #statusBar strong {
+        color: #7dd3fc;
+        font-weight: 600;
+      }
+
+      /* ===== 5 档水深图例（左下角，随 GUI 配色实时更新）===== */
+      #depthLegend {
+        position: fixed;
+        left: 14px;
+        bottom: 18px;
+        z-index: 9998;
+        background: rgba(15, 23, 42, 0.84);
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        border-radius: 8px;
+        padding: 8px 10px;
+        backdrop-filter: blur(6px);
+        font-family: system-ui, sans-serif;
+        font-size: 11.5px;
+        color: #cbd5e1;
+        user-select: none;
+        pointer-events: none;
+        display: none;
+      }
+      #depthLegend .dl-title {
+        font-size: 11px;
+        color: #7dd3fc;
+        margin-bottom: 5px;
+        letter-spacing: 0.5px;
+      }
+      #depthLegend .dl-items {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      #depthLegend .dl-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #depthLegend .dl-swatch {
+        width: 26px;
+        height: 11px;
+        border-radius: 2px;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+      }
+      #depthLegend .dl-text {
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* ===== 山洪案例库 ===== */
+      #casePanel {
+        position: fixed;
+        inset: 0;
+        z-index: 10050;
+        background: rgba(2, 6, 23, 0.62);
+        backdrop-filter: blur(3px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: system-ui, sans-serif;
+      }
+      #casePanel[hidden] {
+        display: none;
+      }
+      .case-sheet {
+        width: min(1080px, 94vw);
+        height: min(700px, 82vh);
+        background: rgba(15, 23, 42, 0.97);
+        border: 1px solid rgba(148, 163, 184, 0.4);
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      }
+      .case-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 16px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+      }
+      .case-title {
+        color: #e2e8f0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .case-sub {
+        color: #94a3b8;
+        font-size: 12px;
+        font-weight: 400;
+        margin-left: 8px;
+      }
+      .case-close {
+        appearance: none;
+        background: transparent;
+        border: none;
+        color: #94a3b8;
+        font-size: 22px;
+        line-height: 1;
+        cursor: pointer;
+        padding: 0 4px;
+      }
+      .case-close:hover {
+        color: #e2e8f0;
+      }
+      .case-body {
+        flex: 1;
+        display: flex;
+        min-height: 0;
+      }
+      .case-list {
+        width: 360px;
+        flex: none;
+        border-right: 1px solid rgba(148, 163, 184, 0.25);
+        overflow-y: auto;
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .case-card {
+        text-align: left;
+        appearance: none;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        background: rgba(30, 41, 59, 0.75);
+        color: #cbd5e1;
+        border-radius: 9px;
+        padding: 10px 12px;
+        cursor: pointer;
+        transition: border-color 0.15s, background 0.15s;
+      }
+      .case-card:hover {
+        border-color: #38bdf8;
+        background: rgba(51, 65, 85, 0.85);
+      }
+      .case-card.selected {
+        border-color: #38bdf8;
+        background: rgba(2, 132, 199, 0.22);
+      }
+      .case-card .cc-name {
+        color: #e2e8f0;
+        font-size: 13.5px;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .case-card .cc-meta {
+        color: #94a3b8;
+        font-size: 11.5px;
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .case-card .cc-badge {
+        color: #7dd3fc;
+      }
+      .case-detail {
+        flex: 1;
+        overflow-y: auto;
+        padding: 16px 18px;
+        color: #cbd5e1;
+        font-size: 13px;
+        line-height: 1.65;
+      }
+      .case-empty {
+        color: #64748b;
+        margin-top: 18px;
+      }
+      .case-detail h2 {
+        margin: 0 0 4px;
+        font-size: 17px;
+        color: #f1f5f9;
+      }
+      .case-detail .cd-site {
+        color: #7dd3fc;
+        font-size: 12.5px;
+        margin-bottom: 10px;
+      }
+      .case-detail .cd-facts {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin: 10px 0 12px;
+      }
+      .case-detail .cd-chip {
+        background: rgba(30, 41, 59, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 999px;
+        padding: 3px 10px;
+        font-size: 11.5px;
+        color: #cbd5e1;
+      }
+      .case-detail .cd-chip.hot {
+        border-color: rgba(248, 113, 113, 0.5);
+        color: #fca5a5;
+      }
+      .case-detail h3 {
+        margin: 14px 0 4px;
+        font-size: 13px;
+        color: #7dd3fc;
+        font-weight: 600;
+      }
+      .case-detail p {
+        margin: 6px 0;
+      }
+      .case-detail .cd-src a {
+        color: #93c5fd;
+        text-decoration: none;
+      }
+      .case-detail .cd-src a:hover {
+        text-decoration: underline;
+      }
+      .case-detail .cd-actions {
+        margin: 16px 0 6px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      .case-run {
+        appearance: none;
+        border: 1px solid #38bdf8;
+        background: #0284c7;
+        color: #fff;
+        font-size: 13.5px;
+        font-weight: 600;
+        padding: 9px 18px;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      .case-run:hover:not(:disabled) {
+        background: #0369a1;
+      }
+      .case-run:disabled {
+        opacity: 0.55;
+        cursor: progress;
+      }
+      .cd-hint {
+        color: #94a3b8;
+        font-size: 11.5px;
+      }
+
+      .dg.ac {
+        z-index: 9998 !important;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div id="cesiumContainer"></div>
+
+    <div id="appToolbar">
+      <button id="btnGlobe" title="回到全球地形模式：直接在地形上画区域，无需外部高程数据">🌐 全球地形</button>
+      <button id="btnCases" title="打开山洪案例库：一键复演历史山洪事件">📚 案例库</button>
+      <button id="btnDomain" title="在地形上左键加点画任意多边形，右键/双击/回车闭合">🗺 划定模拟域</button>
+      <button id="btnDraw" title="在模拟域内绘制降雨区域（左键加点，右键结束）" disabled>🌧 绘制降雨区域</button>
+      <button id="btnWholeRain" title="整个模拟范围均匀降雨" disabled>☁️ 全域降雨</button>
+      <button id="btnClearRegions" title="删除全部降雨区域" disabled>🗑 清空雨区</button>
+      <button id="btnReset" title="清空模拟状态：水量与累计注入归零，保留模拟域和雨区，从 0 重新开始" disabled>🧹 重置模拟</button>
+    </div>
+
+    <!-- ===== 山洪案例库（点击顶部「📚 案例库」打开） ===== -->
+    <div id="casePanel" hidden>
+      <div class="case-sheet">
+        <div class="case-head">
+          <div class="case-title">📚 山洪案例库 <span class="case-sub">点击案例卡片 → 一键复演</span></div>
+          <button id="caseClose" class="case-close" title="关闭">×</button>
+        </div>
+        <div class="case-body">
+          <div id="caseList" class="case-list"></div>
+          <div id="caseDetail" class="case-detail">
+            <div class="case-empty">从左侧选择一个案例</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="statusBar">
+      正在初始化三维场景…
+    </div>
+
+    <!-- 5 档水深图例：由 index.js 的 updateDepthLegend() 生成行内容 -->
+    <div id="depthLegend">
+      <div class="dl-title">水深图例（米）</div>
+      <div class="dl-items"></div>
+    </div>
+  </body>
+</html>
